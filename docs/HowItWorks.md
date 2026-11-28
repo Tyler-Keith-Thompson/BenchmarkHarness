@@ -68,6 +68,11 @@ second run of the benchmark, without Valgrind, over the same number of iteration
 compare` and `check` see them as `swift package benchmark` records them. Time, memory and
 system-call metrics are left out.
 
+Each allocation count includes 16 allocations of ordo-one/benchmark's own, which it makes inside
+every measurement while reading `/proc/self/io` and `/proc/self/stat`. The run gives it the same
+content for both in every process, so those 16 don't change between runs, or between a run with
+`--filter` and one without.
+
 ## Runs side by side
 
 Several runs, from different packages or checkouts, can run at once. Runs on the same checkout

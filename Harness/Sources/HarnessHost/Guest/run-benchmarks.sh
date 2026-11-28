@@ -12,7 +12,7 @@
 # With "native" as the fifth argument the executable runs without Valgrind, under the same shim,
 # for the metrics ordo-one/benchmark counts itself (allocations, retains), which don't need the
 # simulation and would add their hooks' instructions to it. Native runs preload ordo-one's
-# interposers too, as its plugin does.
+# interposers too, as its plugin does, and hide two /proc files from it (perfshim.c).
 #
 # Usage: run-benchmarks.sh <prefix provision.sh installed under> <executable> <dump directory>
 #        [measured iterations per benchmark] [callgrind | native]
@@ -35,6 +35,8 @@ if [ "$mode" = native ]; then
     for library in libMallocInterposerSwift.so libSwiftRuntimeInterposerSwift.so; do
         if [ -f "$directory/$library" ]; then LD_PRELOAD="$directory/$library:$LD_PRELOAD"; fi
     done
+    # The shim hides /proc/self/io and /proc/self/stat, whose reads land in the counted window.
+    export BENCHMARK_HARNESS_NATIVE=1
     exec "$executable" --input-fd 0 --output-fd 3 --quiet true
 fi
 exec "$prefix/valgrind/bin/valgrind" \

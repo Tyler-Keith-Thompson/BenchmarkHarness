@@ -142,6 +142,32 @@ the same shim and iteration count, measures the counted ones. On ECS's `spawn th
 the simulated counts are unchanged (1,695,460,606 instructions) and the native pass reports 302
 allocations, 4 retains and 357 releases per measurement.
 
+## The native run gives ordo-one fixed /proc files
+
+The native pass requests the instruction counter too, since its reads are the windows the shim
+counts iterations by: ordo-one/benchmark's runner takes only the metrics from a run request, not
+`maxIterations`, and nothing else bounds its loop. In ordo-one/benchmark 1.38.0 that counter also
+turns on its operating-system statistics, which read `/proc/self/io` and `/proc/self/stat` between
+the allocation snapshot and the counter's reset at the start of each window, and between the
+counter's read and the snapshot at its end. Each read allocates four times (the path, an 8 KiB
+buffer, the string, its C copy), so every window counted 16 allocations of ordo-one's own, and
+sometimes 18, depending on the process. Traffluent's `track: BASELINE raw write()`, a `write()`
+loop that allocates nothing, read 18 alone under `--filter` and 16 in a run of its whole target,
+every time; the interposer's totals, logged at each counter call, showed the loop itself
+allocating nothing in either.
+
+In a native run the shim opens a copy of each with fixed content instead (a `memfd`, all counts
+zero), so ordo-one parses the same text in every process and allocates the same 16 times per
+window. Failing the opens with ENOENT made ordo-one parse an uninitialized `/proc/self/stat` and
+trap on an arithmetic overflow (`stats.cpuUser *= nsPerSchedulerTick`). `raw write()` now
+reads 16 in three filtered runs and two whole-target runs, and `record append: BASELINE positional
+encoding` reads 3,016 where it read 3,018. A fixture of benchmarks that allocate 0, 5 and 1,000
+times inside their windows read 16, 21 and 1,016 in three runs with `--filter` and three without.
+The target's two `track: Tracker…` benchmarks still move by up to 3 between runs: their tracker
+allocates on other threads, which the native run counts too. Nothing the harness records comes
+from those files, and the simulated pass is unchanged, since the reads fall outside its windows. The spreads of up to 2 allocations recorded in other sections
+were measured with the real files.
+
 ## A Linux host against the virtual machine
 
 On Linux the tool runs the guest scripts on the host (`HostMachine`), with Valgrind and the shim

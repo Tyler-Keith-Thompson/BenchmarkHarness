@@ -37,6 +37,7 @@
 // and branch predictor, so the first measured iteration starts cold and later ones warm.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/perf_event.h>
 #include <stdarg.h>
@@ -44,6 +45,7 @@
 #include <time.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <valgrind/callgrind.h>
@@ -187,3 +189,76 @@ ssize_t read(int fd, void *buffer, size_t count) {
     if (!real_read) real_read = (ssize_t (*)(int, void *, size_t))dlsym(RTLD_NEXT, "read");
     return real_read(fd, buffer, count);
 }
+
+// In a native run (run-benchmarks.sh sets BENCHMARK_HARNESS_NATIVE), opening /proc/self/io or
+// /proc/self/stat opens a copy with fixed content instead. Requesting the instruction counter,
+// whose reads are the windows above, also turns on ordo-one/benchmark's operating-system
+// statistics, which read those files inside the window its allocation and reference counts cover.
+// What parsing them allocates depends on what they hold, which differs between processes, so the
+// same benchmark counted 16 allocations in one process and 18 in another. With the same content
+// in every process it counts the same. Failing the open instead isn't an option: ordo-one/benchmark
+// then parses garbage and traps on an arithmetic overflow. Nothing the harness records comes from
+// these files.
+static const char *operating_system_statistics(const char *path) {
+    static int native = -1;
+    if (native < 0) native = getenv("BENCHMARK_HARNESS_NATIVE") != NULL;
+    if (!native || !path) return NULL;
+    if (strcmp(path, "/proc/self/io") == 0) {
+        return "rchar: 0\nwchar: 0\nsyscr: 0\nsyscw: 0\nread_bytes: 0\nwrite_bytes: 0\n"
+               "cancelled_write_bytes: 0\n";
+    }
+    if (strcmp(path, "/proc/self/stat") == 0) {
+        return "1 (benchmark) R 0 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0 "
+               "18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+    }
+    return NULL;
+}
+
+// A file descriptor reading `content` from its start, in memory, or -1 with errno set.
+static int fixed_file(const char *content) {
+    int fd = memfd_create("benchmark-harness", MFD_CLOEXEC);
+    if (fd < 0) return -1;
+    size_t length = strlen(content);
+    if (write(fd, content, length) != (ssize_t)length || lseek(fd, 0, SEEK_SET) != 0) {
+        int error = errno;
+        close(fd);
+        errno = error;
+        return -1;
+    }
+    return fd;
+}
+
+static mode_t open_mode(int flags, va_list arguments) {
+    return (flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE ? (mode_t)va_arg(arguments, int) : 0;
+}
+
+#define FORWARD_OPEN(name)                                                                    \
+    int name(const char *path, int flags, ...) {                                              \
+        va_list arguments;                                                                    \
+        va_start(arguments, flags);                                                           \
+        mode_t mode = open_mode(flags, arguments);                                            \
+        va_end(arguments);                                                                    \
+        const char *content = operating_system_statistics(path);                              \
+        if (content) return fixed_file(content);                                              \
+        static int (*real)(const char *, int, ...) = NULL;                                    \
+        if (!real) real = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, #name);           \
+        return real(path, flags, mode);                                                       \
+    }
+
+#define FORWARD_OPENAT(name)                                                                  \
+    int name(int directory, const char *path, int flags, ...) {                               \
+        va_list arguments;                                                                    \
+        va_start(arguments, flags);                                                           \
+        mode_t mode = open_mode(flags, arguments);                                            \
+        va_end(arguments);                                                                    \
+        const char *content = operating_system_statistics(path);                              \
+        if (content) return fixed_file(content);                                              \
+        static int (*real)(int, const char *, int, ...) = NULL;                               \
+        if (!real) real = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, #name);      \
+        return real(directory, path, flags, mode);                                            \
+    }
+
+FORWARD_OPEN(open)
+FORWARD_OPEN(open64)
+FORWARD_OPENAT(openat)
+FORWARD_OPENAT(openat64)
