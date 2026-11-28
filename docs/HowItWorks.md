@@ -35,7 +35,8 @@ run on the main thread, and are counted there.
 An async benchmark therefore counts the same instructions in every run, as a synchronous one
 does. The exceptions:
 
-- Work submitted to dispatch queues or threads directly isn't counted.
+- Work submitted to dispatch queues or threads directly isn't counted in the simulated metrics.
+  The native run behind the counted metrics does count it (see [Counted metrics](#counted-metrics)).
 - Main-actor jobs vary by a few hundred instructions, from the handoff to the main thread.
 - A job that waits for another job by spinning or on a condition variable never finishes, since
   that job can't run until it does. A semaphore wait (`DispatchSemaphore`) is fine.
@@ -67,6 +68,14 @@ release counts (`objectAllocCount`, `retainCount`, …) and custom metrics. They
 second run of the benchmark, without Valgrind, over the same number of iterations, so `baseline
 compare` and `check` see them as `swift package benchmark` records them. Time, memory and
 system-call metrics are left out.
+
+The native run counts every thread, at real timing, without the executor that makes jobs take
+turns. Allocations made on a dispatch queue, on a thread of your own, or on a dispatch-backed
+`TaskExecutor` (`Task.detached(executorPreference:)`) count whenever they land inside the window. When a window
+returns before that work finishes, `mallocCountTotal` changes from run to run while the instruction
+count stays put, and the two metrics describe different work. End the window once such work has
+drained: await whatever flushes or joins it (a `flush()`, a group's `wait()`) before the
+iteration returns or `stopMeasurement()` is called.
 
 Each allocation count includes 16 allocations of ordo-one/benchmark's own, which it makes inside
 every measurement while reading `/proc/self/io` and `/proc/self/stat`. The run gives it the same

@@ -168,6 +168,20 @@ allocates on other threads, which the native run counts too. Nothing the harness
 from those files, and the simulated pass is unchanged, since the reads fall outside its windows. The spreads of up to 2 allocations recorded in other sections
 were measured with the real files.
 
+## The native run counts other threads; the simulated run doesn't (BH-31)
+
+The simulated pass counts only jobs the executor shim hands out, so work on a dispatch queue or a
+thread of the benchmark's own is left out. The native pass has no shim scheduling and counts every
+allocation the interposer sees while a window is open, on any thread, at real timing. A window
+that returns before work it started has drained gets an allocation count that depends on how far
+that work got. Traffluent's PersistenceBenchmarks `Tracker` entries, whose tracker writes through
+Afluent's `QueueExecutor` (`Task.detached(executorPreference:)`), read 539 to 719 and 1,887 to
+3,756 mallocs across runs while their instruction counts held steady (harness 0.0.14 at 9dc136a,
+ordo-one/benchmark 1.38.0). With the window awaiting the tracker's `flush()` they read 3,050 and
+41,077 (TRAF-162). The harness can't tell which threads' work a benchmark means to measure, so it
+changes nothing here; docs/HowItWorks.md tells benchmark authors to end the window once such work
+has drained.
+
 ## A Linux host against the virtual machine
 
 On Linux the tool runs the guest scripts on the host (`HostMachine`), with Valgrind and the shim
