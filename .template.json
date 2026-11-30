@@ -1,5 +1,5 @@
 {
-  "commit": "8d6522ceed4a89ec57818aa64c63298fc489d63f",
+  "commit": "b2ecb019767e7f5abdfc729c355fb7ebffb3c932",
   "name": "BenchmarkHarness",
   "type": "library",
   "benchmarks": true,

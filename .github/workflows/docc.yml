@@ -68,11 +68,10 @@ jobs:
       - name: Generate the combined documentation
         run: |
           bazel build //:docs
-          # Not ./docs: the repository's docs/ holds Markdown, and cp would nest the site inside it.
-          cp -RL bazel-bin/docs ./site
-          chmod -R u+w ./site
+          cp -RL bazel-bin/docs ./_site
+          chmod -R u+w ./_site
       - name: Deploy
         uses: peaceiris/actions-gh-pages@v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./site
+          publish_dir: ./_site
